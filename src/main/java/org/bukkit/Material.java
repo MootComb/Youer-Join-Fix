@@ -122,6 +122,7 @@ import org.bukkit.block.data.type.Wall;
 import org.bukkit.block.data.type.WallHangingSign;
 import org.bukkit.block.data.type.WallSign;
 import org.bukkit.block.data.type.WallSkull;
+import org.bukkit.craftbukkit.CraftEquipmentSlot;
 import org.bukkit.craftbukkit.util.CraftNamespacedKey;
 import org.bukkit.inventory.CreativeCategory;
 import org.bukkit.inventory.EquipmentSlot;
@@ -4819,7 +4820,7 @@ public enum Material implements Keyed, Translatable, net.kyori.adventure.transla
      */
     public short getMaxDurability() {
         if (isModItem || isModBlock) {
-            return (short) ItemAPI.toNMSItem(this).getMaxStackSize();
+            return (short) ItemAPI.toNMSItem(this).getMaxDamage();
         }
         return durability;
     }
@@ -5415,6 +5416,22 @@ public enum Material implements Keyed, Translatable, net.kyori.adventure.transla
     @NotNull
     public EquipmentSlot getEquipmentSlot() {
         Preconditions.checkArgument(isItem(), "The Material is not an item!");
+        if (isModItem || isModBlock) {
+            // the vanilla switch below only knows vanilla constants, so modded armour would always
+            // fall through to HAND. Ask the item itself instead: a mod can override the slot, and
+            // vanilla armour items implement Equipable.
+            net.minecraft.world.item.ItemStack nms = ItemAPI.toNMSItem(this);
+            net.minecraft.world.entity.EquipmentSlot slot = nms.getEquipmentSlot();
+            if (slot == null) {
+                net.minecraft.world.item.Equipable equipable = net.minecraft.world.item.Equipable.get(nms);
+                if (equipable != null) {
+                    slot = equipable.getEquipmentSlot();
+                }
+            }
+            if (slot != null) {
+                return CraftEquipmentSlot.getSlot(slot);
+            }
+        }
         switch (this) {
             // <editor-fold defaultstate="collapsed" desc="getEquipmentSlot">
             case CARVED_PUMPKIN:
@@ -5655,6 +5672,27 @@ public enum Material implements Keyed, Translatable, net.kyori.adventure.transla
     }
 
     // create every missing constant in one enum grow instead of one array copy per material
+    public static void addMaterials(List<String> materialNames, List<List<Object>> args, List<ResourceLocation> locations) {
+        // modded materials must sit before the legacy block so every non-legacy index stays
+        // below a table sized from the non-legacy view
+        List<Material> added = EnumBatcher.addAll(Material.class, materialNames,
+                List.of(Integer.TYPE, Integer.TYPE, Boolean.TYPE, Boolean.TYPE), args, LEGACY_AIR.ordinal());
+        if (added == null) {
+            return;
+        }
+        for (int i = 0; i < added.size(); i++) {
+            Material material = added.get(i);
+            BY_NAME.put(materialNames.get(i), material);
+            // the constructor keys new constants as minecraft:<lowercased name>, which makes plugins
+            // treat modded materials as vanilla; the real registry key has to be written here
+            ResourceLocation location = locations.get(i);
+            if (location != null) {
+                material.key = CraftNamespacedKey.fromMinecraft(location);
+                BY_KEY.put(location.toString(), material);
+            }
+        }
+    }
+
     public static void addMaterials(List<String> materialNames, List<List<Object>> args) {
         List<Material> added = EnumBatcher.addAll(Material.class, materialNames,
                 List.of(Integer.TYPE, Integer.TYPE, Boolean.TYPE, Boolean.TYPE), args);
@@ -5670,7 +5708,7 @@ public enum Material implements Keyed, Translatable, net.kyori.adventure.transla
         // reuse an existing entry instead of registering a duplicate enum constant
         Material material = BY_NAME.get(materialName);
         if (material == null) {
-            material = EnumBatcher.add(Material.class, materialName, List.of(Integer.TYPE, Integer.TYPE, Boolean.TYPE, Boolean.TYPE), List.of(id, stack, isBlock, isItem));
+            material = EnumBatcher.addAt(Material.class, materialName, List.of(Integer.TYPE, Integer.TYPE, Boolean.TYPE, Boolean.TYPE), List.of(id, stack, isBlock, isItem), LEGACY_AIR.ordinal());
             if (material == null) return null;
         }
         if (isBlock) {
@@ -5686,6 +5724,23 @@ public enum Material implements Keyed, Translatable, net.kyori.adventure.transla
 
     // Purpur start
     public boolean isArmor() {
+        if (isModItem || isModBlock) {
+            // the vanilla list below cannot know modded armour; ask the item for its slot instead
+            net.minecraft.world.item.ItemStack nms = ItemAPI.toNMSItem(this);
+            net.minecraft.world.entity.EquipmentSlot slot = nms.getEquipmentSlot();
+            if (slot == null) {
+                net.minecraft.world.item.Equipable equipable = net.minecraft.world.item.Equipable.get(nms);
+                if (equipable != null) {
+                    slot = equipable.getEquipmentSlot();
+                }
+            }
+            if (slot != null) {
+                net.minecraft.world.entity.EquipmentSlot.Type type = slot.getType();
+                return type == net.minecraft.world.entity.EquipmentSlot.Type.HUMANOID_ARMOR
+                        || type == net.minecraft.world.entity.EquipmentSlot.Type.ANIMAL_ARMOR;
+            }
+            return false;
+        }
         switch (this) {
             // <editor-fold defaultstate="collapsed" desc="isarmor">
             case LEATHER_BOOTS:

@@ -87,7 +87,7 @@
 -        this.load(p_265166_);
 +        // Youer start - Async advancement loading: parse the file off the main thread, apply at the sync point (placeNewPlayer)
 +        if (com.mohistmc.youer.YouerConfig.async_advancement_loading) {
-+            this.pendingLoad = CompletableFuture.supplyAsync(this::parseFile, ASYNC_EXECUTOR);
++            this.pendingLoad = CompletableFuture.supplyAsync(() -> this.load(this.playerSavePath), ASYNC_EXECUTOR);
 +        } else {
 +            // Sync fallback: keep the vanilla behaviour when the option is disabled
 +            this.pendingLoad = CompletableFuture.completedFuture(null);
@@ -114,33 +114,46 @@
          this.load(p_135982_);
      }
  
-@@ -110,13 +_,20 @@
+@@ -110,42 +_,162 @@
          }
      }
  
 +    // Youer start - Async advancement loading
-+    // Synchronous load, kept for reload and for FakePlayerAdvancements which overrides it to do nothing.
++    // Keep the vanilla parse call in load so name-based @Redirect on Streams.parse still matches.
      protected void load(ServerAdvancementManager p_136007_) {
-+        this.applyLoadedData(p_136007_, this.parseFile());
-+    }
-+
-+    // Runs on a worker thread: pure file + codec parsing, no shared state, no events.
-+    // Returns null (and logs) when the file is missing or cannot be parsed, like the old sync load did.
-+    private PlayerAdvancements.Data parseFile() {
          if (Files.isRegularFile(this.playerSavePath)) {
              try (JsonReader jsonreader = new JsonReader(Files.newBufferedReader(this.playerSavePath, StandardCharsets.UTF_8))) {
                  jsonreader.setLenient(false);
                  JsonElement jsonelement = Streams.parse(jsonreader);
 -                PlayerAdvancements.Data playeradvancements$data = this.codec.parse(JsonOps.INSTANCE, jsonelement).getOrThrow(JsonParseException::new);
 -                this.applyFrom(p_136007_, playeradvancements$data);
-+                return this.codec.parse(JsonOps.INSTANCE, jsonelement).getOrThrow(JsonParseException::new);
++                this.applyLoadedData(p_136007_, this.codec.parse(JsonOps.INSTANCE, jsonelement).getOrThrow(JsonParseException::new));
              } catch (JsonIOException | IOException ioexception) {
                  LOGGER.error("Couldn't access player advancements in {}", this.playerSavePath, ioexception);
              } catch (JsonParseException jsonparseexception) {
-@@ -124,28 +_,122 @@
+                 LOGGER.error("Couldn't parse player advancements in {}", this.playerSavePath, jsonparseexception);
              }
-         }
- 
+-        }
+-
++        } else {
++            this.applyLoadedData(p_136007_, null);
++        }
++    }
++
++    // Async parse entry. Named load so name-based mixin selectors redirect this parse as well.
++    private PlayerAdvancements.Data load(Path p_136011_) {
++        if (Files.isRegularFile(p_136011_)) {
++            try (JsonReader jsonreader = new JsonReader(Files.newBufferedReader(p_136011_, StandardCharsets.UTF_8))) {
++                jsonreader.setLenient(false);
++                JsonElement jsonelement = Streams.parse(jsonreader);
++                return this.codec.parse(JsonOps.INSTANCE, jsonelement).getOrThrow(JsonParseException::new);
++            } catch (JsonIOException | IOException ioexception) {
++                LOGGER.error("Couldn't access player advancements in {}", p_136011_, ioexception);
++            } catch (JsonParseException jsonparseexception) {
++                LOGGER.error("Couldn't parse player advancements in {}", p_136011_, jsonparseexception);
++            }
++        }
++
 +        return null;
 +    }
 +
@@ -181,6 +194,11 @@
      public void save() {
 -        JsonElement jsonelement = this.codec.encodeStart(JsonOps.INSTANCE, this.asData()).getOrThrow();
 -
+-        try {
+-            FileUtil.createDirectoriesSafe(this.playerSavePath.getParent());
+-
+-            try (Writer writer = Files.newBufferedWriter(this.playerSavePath, StandardCharsets.UTF_8)) {
+-                GSON.toJson(jsonelement, GSON.newJsonWriter(writer));
 +        if (org.spigotmc.SpigotConfig.disableAdvancementSaving) return; // Spigot
 +        this.ensureLoaded(); // Youer - never overwrite the file with data that hasn't been loaded yet
 +        if (com.mohistmc.youer.YouerConfig.async_advancement_saving) {
@@ -203,9 +221,13 @@
 +                });
 +            // Youer end
 +        } else {
-+            // Sync fallback: keep the vanilla behaviour when the option is disabled
++            // Sync fallback: keep the vanilla behaviour and its logging call site inside save()
 +            JsonElement jsonelement = this.codec.encodeStart(JsonOps.INSTANCE, this.asData()).getOrThrow();
-+            this.writeJson(jsonelement);
++            try {
++                this.writeJson(jsonelement);
++            } catch (JsonIOException | IOException ioexception) {
++                LOGGER.error("Couldn't save player advancements to {}", this.playerSavePath, ioexception);
+             }
 +        }
 +    }
 +
@@ -220,22 +242,25 @@
 +        }
 +    }
 +
-+    // Runs on a worker thread: codec encode + Gson serialization + atomic file replace. Errors are
-+    // propagated to the future chain (logged there), except IO failures which are logged here.
++    // Runs on a worker thread: codec encode + Gson serialization + atomic file replace.
++    // Failures are logged here and by the handle() above.
 +    private void writeSnapshot(PlayerAdvancements.Data snapshot) {
 +        JsonElement jsonelement = this.codec.encodeStart(JsonOps.INSTANCE, snapshot).getOrThrow();
-+        this.writeJson(jsonelement);
-+    }
-+
-+    private void writeJson(JsonElement jsonelement) {
-+        Path tmp = this.playerSavePath.resolveSibling(this.playerSavePath.getFileName() + ".tmp");
-         try {
-             FileUtil.createDirectoriesSafe(this.playerSavePath.getParent());
++        try {
++            this.writeJson(jsonelement);
+         } catch (JsonIOException | IOException ioexception) {
+             LOGGER.error("Couldn't save player advancements to {}", this.playerSavePath, ioexception);
+         }
+     }
  
--            try (Writer writer = Files.newBufferedWriter(this.playerSavePath, StandardCharsets.UTF_8)) {
++    private void writeJson(JsonElement jsonelement) throws IOException {
++        Path tmp = this.playerSavePath.resolveSibling(this.playerSavePath.getFileName() + ".tmp");
++        try {
++            FileUtil.createDirectoriesSafe(this.playerSavePath.getParent());
++
 +            try (Writer writer = Files.newBufferedWriter(tmp, StandardCharsets.UTF_8)) {
-                 GSON.toJson(jsonelement, GSON.newJsonWriter(writer));
-             }
++                GSON.toJson(jsonelement, GSON.newJsonWriter(writer));
++            }
 +
 +            // Replace atomically: with async saves the server can crash between the encode and the
 +            // write, so a torn target file must never be left behind.
@@ -244,16 +269,16 @@
 +            } catch (AtomicMoveNotSupportedException atomicmovenotsupportedexception) {
 +                Files.move(tmp, this.playerSavePath, StandardCopyOption.REPLACE_EXISTING);
 +            }
-         } catch (JsonIOException | IOException ioexception) {
-             LOGGER.error("Couldn't save player advancements to {}", this.playerSavePath, ioexception);
++        } catch (RuntimeException | IOException ex) {
 +            try {
 +                Files.deleteIfExists(tmp);
 +            } catch (IOException ignored) {
 +            }
-         }
-     }
++            throw ex;
++        }
++    }
 +    // Youer end
- 
++
      private void applyFrom(ServerAdvancementManager p_301166_, PlayerAdvancements.Data p_301198_) {
          p_301198_.forEach((p_300732_, p_300733_) -> {
              AdvancementHolder advancementholder = p_301166_.get(p_300732_);

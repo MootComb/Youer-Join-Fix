@@ -184,6 +184,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.map.MapCursor;
 import org.bukkit.map.MapView;
 import org.bukkit.metadata.MetadataValue;
+import org.bukkit.permissions.Permission;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.messaging.StandardMessenger;
 import org.bukkit.potion.PotionEffect;
@@ -247,6 +248,39 @@ public class CraftPlayer extends CraftHumanEntity implements Player {
         }
 
         this.perm.recalculatePermissions();
+    }
+
+    // Scoped per player and per thread so unrelated async code cannot inherit the elevated check.
+    private final ThreadLocal<Integer> bypassDepth = new ThreadLocal<>();
+
+    public boolean isBypassPermission() {
+        if (!Bukkit.isPrimaryThread()) return false;
+        Integer depth = this.bypassDepth.get();
+        return depth != null && depth > 0;
+    }
+
+    public boolean performOpCommand(String command) {
+        Integer previous = this.bypassDepth.get();
+        this.bypassDepth.set(previous == null ? 1 : previous + 1);
+        try {
+            return this.performCommand(command);
+        } finally {
+            if (previous == null) {
+                this.bypassDepth.remove();
+            } else {
+                this.bypassDepth.set(previous);
+            }
+        }
+    }
+
+    @Override
+    public boolean hasPermission(String name) {
+        return this.isBypassPermission() || super.hasPermission(name);
+    }
+
+    @Override
+    public boolean hasPermission(Permission perm) {
+        return this.isBypassPermission() || super.hasPermission(perm);
     }
 
     @Override
@@ -2541,6 +2575,30 @@ public class CraftPlayer extends CraftHumanEntity implements Player {
     @SuppressWarnings({"unchecked", "rawtypes"})
     void sendBundle(final List<? extends net.minecraft.network.protocol.Packet<? extends net.minecraft.network.protocol.common.ClientCommonPacketListener>> packet) {
         this.getHandle().connection.send(new net.minecraft.network.protocol.game.ClientboundBundlePacket((List) packet));
+    }
+
+    @Override
+    public void sendResourcePacks(final net.kyori.adventure.resource.ResourcePackRequestLike request) {
+        this.sendResourcePacks(request.asResourcePackRequest());
+    }
+
+    @Override
+    public void sendResourcePacks(final net.kyori.adventure.resource.ResourcePackRequest request) {
+        if (this.getHandle().connection == null) return;
+        final List<ClientboundResourcePackPushPacket> packs = new java.util.ArrayList<>(request.packs().size());
+        if (request.replace()) {
+            this.clearResourcePacks();
+        }
+        final Component prompt = io.papermc.paper.adventure.PaperAdventure.asVanilla(request.prompt());
+        for (final java.util.Iterator<net.kyori.adventure.resource.ResourcePackInfo> iter = request.packs().iterator(); iter.hasNext();) {
+            final net.kyori.adventure.resource.ResourcePackInfo pack = iter.next();
+            packs.add(new ClientboundResourcePackPushPacket(pack.id(), pack.uri().toASCIIString(), pack.hash(), request.required(), iter.hasNext() ? Optional.empty() : Optional.ofNullable(prompt)));
+            if (request.callback() != net.kyori.adventure.resource.ResourcePackCallback.noOp()) {
+                this.getHandle().connection.packCallbacks.put(pack.id(), request.callback()); // override any previously registered callback
+            }
+        }
+        this.sendBundle(packs);
+        super.sendResourcePacks(request);
     }
 
     @Override

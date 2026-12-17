@@ -27,7 +27,7 @@ import org.bukkit.inventory.ItemStack;
 
 public class WorldsCommands extends Command {
 
-    private final List<String> params = Arrays.asList("create", "delete", "tp", "import", "unload", "info", "addinfo", "setdisplayname", "setspawn", "gui", "difficulty", "gamemode", "maintenance", "naturalspawn", "keepspawn", "spawnforchunk");
+    private final List<String> params = Arrays.asList("create", "delete", "tp", "import", "unload", "info", "addinfo", "setdisplayname", "setspawn", "gui", "difficulty", "gamemode", "maintenance", "naturalspawn", "keepspawn", "spawnforchunk", "nosave", "randomuuid", "noore", "nostructure", "noblocktick", "noentitytick");
 
     public WorldsCommands(String name) {
         super(name);
@@ -118,6 +118,56 @@ public class WorldsCommands extends Command {
             sender.sendMessage(I18n.as("worldmanage.prefix") + I18n.as("worldcommands.maintenance.usage"));
             return false;
         }
+        if (args[0].equalsIgnoreCase("nosave")) {
+            String[] resolved = worldAction(sender, args);
+            String worldName = resolved[0];
+            String action = resolved[1];
+            if (worldName == null) {
+                sender.sendMessage(I18n.as("worldmanage.prefix") + I18n.as("worldcommands.nosave.usage"));
+                return false;
+            }
+            World world = Bukkit.getWorld(worldName);
+            if (world == null) {
+                sender.sendMessage(I18n.as("worldmanage.prefix") + I18n.as("worldcommands.nosave.worldNotExists", worldName));
+                return false;
+            }
+            if (action == null) {
+                sender.sendMessage(I18n.as("worldmanage.prefix") + I18n.as("worldcommands.nosave.status", worldName,
+                        I18n.as(WorldConfig.isNoSave(worldName) ? "worldcommands.toggle.status.on" : "worldcommands.toggle.status.off")));
+                return true;
+            }
+            boolean enable = action.equalsIgnoreCase("on");
+            WorldConfig.setNoSave(worldName, enable);
+            WorldConfig.applyNoSaveState(world, enable);
+            sender.sendMessage(I18n.as("worldmanage.prefix") + I18n.as(enable ? "worldcommands.nosave.enable" : "worldcommands.nosave.disable", worldName));
+            return true;
+        }
+        if (args[0].equalsIgnoreCase("randomuuid")) {
+            String[] resolved = worldAction(sender, args);
+            String worldName = resolved[0];
+            String action = resolved[1];
+            if (worldName == null) {
+                sender.sendMessage(I18n.as("worldmanage.prefix") + I18n.as("worldcommands.randomuuid.usage"));
+                return false;
+            }
+            World world = Bukkit.getWorld(worldName);
+            if (world == null) {
+                sender.sendMessage(I18n.as("worldmanage.prefix") + I18n.as("worldcommands.randomuuid.worldNotExists", worldName));
+                return false;
+            }
+            if (action == null) {
+                sender.sendMessage(I18n.as("worldmanage.prefix") + I18n.as("worldcommands.randomuuid.status", worldName,
+                        I18n.as(WorldConfig.isRandomUUID(worldName) ? "worldcommands.toggle.status.on" : "worldcommands.toggle.status.off")));
+                return true;
+            }
+            boolean enable = action.equalsIgnoreCase("on");
+            WorldConfig.setRandomUUID(worldName, enable);
+            if (enable) {
+                WorldConfig.applyRandomUUID(world);
+            }
+            sender.sendMessage(I18n.as("worldmanage.prefix") + I18n.as(enable ? "worldcommands.randomuuid.enable" : "worldcommands.randomuuid.disable", worldName));
+            return true;
+        }
         if (args[0].equalsIgnoreCase("naturalspawn") || args[0].equalsIgnoreCase("keepspawn") || args[0].equalsIgnoreCase("spawnforchunk")) {
             int kind = args[0].equalsIgnoreCase("naturalspawn") ? 0 : (args[0].equalsIgnoreCase("keepspawn") ? 1 : 2);
             String key = kind == 0 ? "worldcommands.naturalspawn." : (kind == 1 ? "worldcommands.keepspawn." : "worldcommands.spawnforchunk.");
@@ -148,6 +198,45 @@ public class WorldsCommands extends Command {
                 world.setKeepSpawnInMemory(enable);
             } else {
                 WorldConfig.setChunkSpawn(worldName, enable);
+            }
+            sender.sendMessage(I18n.as("worldmanage.prefix") + I18n.as(key + (enable ? "enable" : "disable"), worldName));
+            return true;
+        }
+        if (args[0].equalsIgnoreCase("noore") || args[0].equalsIgnoreCase("nostructure")
+                || args[0].equalsIgnoreCase("noblocktick") || args[0].equalsIgnoreCase("noentitytick")) {
+            boolean ore = args[0].equalsIgnoreCase("noore");
+            boolean structure = args[0].equalsIgnoreCase("nostructure");
+            boolean blockTick = args[0].equalsIgnoreCase("noblocktick");
+            String key = ore ? "worldcommands.noore." : structure ? "worldcommands.nostructure."
+                    : blockTick ? "worldcommands.noblocktick." : "worldcommands.noentitytick.";
+            String[] resolved = worldAction(sender, args);
+            String worldName = resolved[0];
+            String action = resolved[1];
+            if (worldName == null) {
+                sender.sendMessage(I18n.as("worldmanage.prefix") + I18n.as(key + "usage"));
+                return false;
+            }
+            if (Bukkit.getWorld(worldName) == null) {
+                sender.sendMessage(I18n.as("worldmanage.prefix") + I18n.as("worldcommands.toggle.worldNotExists", worldName));
+                return false;
+            }
+            boolean current = ore ? WorldConfig.noOre(worldName)
+                    : structure ? WorldConfig.noStructure(worldName)
+                    : blockTick ? WorldConfig.noBlockTick(worldName) : WorldConfig.noEntityTick(worldName);
+            if (action == null) {
+                sender.sendMessage(I18n.as("worldmanage.prefix") + I18n.as(key + "status", worldName,
+                        I18n.as(current ? "worldcommands.toggle.status.on" : "worldcommands.toggle.status.off")));
+                return true;
+            }
+            boolean enable = action.equalsIgnoreCase("on");
+            if (ore) {
+                WorldConfig.setNoOre(worldName, enable);
+            } else if (structure) {
+                WorldConfig.setNoStructure(worldName, enable);
+            } else if (blockTick) {
+                WorldConfig.setNoBlockTick(worldName, enable);
+            } else {
+                WorldConfig.setNoEntityTick(worldName, enable);
             }
             sender.sendMessage(I18n.as("worldmanage.prefix") + I18n.as(key + (enable ? "enable" : "disable"), worldName));
             return true;
@@ -421,7 +510,12 @@ public class WorldsCommands extends Command {
         if (args.length == 2 && (args[0].equalsIgnoreCase("maintenance")
                 || args[0].equalsIgnoreCase("naturalspawn")
                 || args[0].equalsIgnoreCase("keepspawn")
-                || args[0].equalsIgnoreCase("spawnforchunk"))) {
+                || args[0].equalsIgnoreCase("spawnforchunk")
+                || args[0].equalsIgnoreCase("nosave")
+                || args[0].equalsIgnoreCase("randomuuid")
+                || args[0].equalsIgnoreCase("noore")
+                || args[0].equalsIgnoreCase("nostructure")
+                || args[0].equalsIgnoreCase("noblocktick") || args[0].equalsIgnoreCase("noentitytick"))) {
             list.add("on");
             list.add("off");
             list.addAll(Bukkit.getWorldsByName());
@@ -430,7 +524,12 @@ public class WorldsCommands extends Command {
         if (args.length == 3 && (args[0].equalsIgnoreCase("maintenance")
                 || args[0].equalsIgnoreCase("naturalspawn")
                 || args[0].equalsIgnoreCase("keepspawn")
-                || args[0].equalsIgnoreCase("spawnforchunk"))) {
+                || args[0].equalsIgnoreCase("spawnforchunk")
+                || args[0].equalsIgnoreCase("nosave")
+                || args[0].equalsIgnoreCase("randomuuid")
+                || args[0].equalsIgnoreCase("noore")
+                || args[0].equalsIgnoreCase("nostructure")
+                || args[0].equalsIgnoreCase("noblocktick") || args[0].equalsIgnoreCase("noentitytick"))) {
             list.add("on");
             list.add("off");
         }
@@ -456,5 +555,11 @@ public class WorldsCommands extends Command {
         player.sendMessage(I18n.as("worldmanage.prefix") + "/worlds naturalspawn [world] <on|off> " + I18n.as("worldmanage.command.naturalspawn"));
         player.sendMessage(I18n.as("worldmanage.prefix") + "/worlds keepspawn [world] <on|off> " + I18n.as("worldmanage.command.keepspawn"));
         player.sendMessage(I18n.as("worldmanage.prefix") + "/worlds spawnforchunk [world] <on|off> " + I18n.as("worldmanage.command.spawnforchunk"));
+        player.sendMessage(I18n.as("worldmanage.prefix") + "/worlds nosave [world] <on|off> " + I18n.as("worldmanage.command.nosave"));
+        player.sendMessage(I18n.as("worldmanage.prefix") + "/worlds randomuuid [world] <on|off> " + I18n.as("worldmanage.command.randomuuid"));
+        player.sendMessage(I18n.as("worldmanage.prefix") + "/worlds noore [world] <on|off> " + I18n.as("worldmanage.command.noore"));
+        player.sendMessage(I18n.as("worldmanage.prefix") + "/worlds nostructure [world] <on|off> " + I18n.as("worldmanage.command.nostructure"));
+        player.sendMessage(I18n.as("worldmanage.prefix") + "/worlds noblocktick [world] <on|off> " + I18n.as("worldmanage.command.noblocktick"));
+        player.sendMessage(I18n.as("worldmanage.prefix") + "/worlds noentitytick [world] <on|off> " + I18n.as("worldmanage.command.noentitytick"));
     }
 }

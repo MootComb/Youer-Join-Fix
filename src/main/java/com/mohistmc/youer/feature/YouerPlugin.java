@@ -1,6 +1,7 @@
 package com.mohistmc.youer.feature;
 
 import com.mohistmc.youer.api.gui.GuiListener;
+import com.mohistmc.youer.compat.PacketEventsCompat;
 import com.mohistmc.youer.commands.DeepseekCommand;
 import com.mohistmc.youer.commands.HatCommand;
 import com.mohistmc.youer.commands.HideAllCommand;
@@ -11,6 +12,7 @@ import com.mohistmc.youer.commands.VanishCommand;
 import com.mohistmc.youer.feature.back.BackCommands;
 import com.mohistmc.youer.feature.back.BackConfig;
 import com.mohistmc.youer.feature.ban.BanListener;
+import com.mohistmc.youer.feature.blockentitylimits.BlockEntityLimitsCommands;
 import com.mohistmc.youer.feature.commands.CommandsConfig;
 import com.mohistmc.youer.feature.create.PotionBanListener;
 import com.mohistmc.youer.feature.entityclear.EntityClear;
@@ -41,10 +43,13 @@ import org.bukkit.event.Event;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.PrepareAnvilEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.event.server.PluginEnableEvent;
+import org.bukkit.event.server.ServerLoadEvent;
 
 /**
  * @author Mgazul by MohistMC
@@ -104,6 +109,9 @@ public class YouerPlugin {
         if (CommandsConfig.INSTANCE.enable("entitylimits.enable")) {
             commands.put("entitylimits", new EntityLimitsCommands("entitylimits"));
         }
+        if (CommandsConfig.INSTANCE.enable("blockentitylimits.enable")) {
+            commands.put("blockentitylimits", new BlockEntityLimitsCommands("blockentitylimits"));
+        }
         if (CommandsConfig.INSTANCE.enable("deepseek.enable")) {
             commands.put("deepseek", new DeepseekCommand("deepseek"));
         }
@@ -116,6 +124,9 @@ public class YouerPlugin {
     public static void registerListener(Event event) {
         if (event instanceof InventoryClickEvent inventoryClickEvent) {
             GuiListener.onInventoryClickEvent(inventoryClickEvent);
+        }
+        if (event instanceof InventoryDragEvent inventoryDragEvent) {
+            GuiListener.onInventoryDragEvent(inventoryDragEvent);
         }
         if (event instanceof PrepareAnvilEvent prepareAnvilEvent) {
             EnchantmentFix.anvilListener(prepareAnvilEvent);
@@ -167,6 +178,13 @@ public class YouerPlugin {
                     WorldConfig.saveGameRule(event1.getWorld(), gameRule.getName(), event1.getValue());
                 }
             }
+        }
+        // packetevents only knows vanilla entity type ids, so modded spawn packets need registering once it is up
+        if (event instanceof PluginEnableEvent pluginEnableEvent) {
+            PacketEventsCompat.onPluginEnabled(pluginEnableEvent.getPlugin());
+        }
+        if (event instanceof ServerLoadEvent) {
+            PacketEventsCompat.onServerLoad();
         }
     }
 }

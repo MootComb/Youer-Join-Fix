@@ -598,7 +598,7 @@
          }
  
          return flag;
-@@ -582,21 +_,57 @@
+@@ -582,24 +_,60 @@
          this.stopServer();
      }
  
@@ -658,7 +658,11 @@
 +        }
  
          for (ServerLevel serverlevel : this.getAllLevels()) {
-             if (serverlevel != null) {
+-            if (serverlevel != null) {
++            if (serverlevel != null && !serverlevel.youerNoSave) {
+                 serverlevel.noSave = false;
+             }
+         }
 @@ -620,9 +_,10 @@
          for (ServerLevel serverlevel2 : this.getAllLevels()) {
              if (serverlevel2 != null) {
@@ -1129,10 +1133,11 @@
              ObjectArrayList<GameProfile> objectarraylist = new ObjectArrayList<>(j);
              int k = Mth.nextInt(this.random, 0, list.size() - j);
  
-@@ -992,19 +_,80 @@
+@@ -992,19 +_,81 @@
  
      public void tickChildren(BooleanSupplier p_129954_) {
          this.getPlayerList().getPlayers().forEach(p_341570_ -> p_341570_.connection.suspendFlushing());
++        PulseGrasp.beginTick(); // Youer - open the tick window the method sampler reads
 +        this.server.getScheduler().mainThreadHeartbeat(this.tickCount); // CraftBukkit
 +        // Paper start - Folia scheduler API
 +        ((io.papermc.paper.threadedregions.scheduler.FoliaGlobalRegionScheduler) Bukkit.getGlobalRegionScheduler()).tick();

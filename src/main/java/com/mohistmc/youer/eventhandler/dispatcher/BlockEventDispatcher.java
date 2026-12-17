@@ -1,7 +1,6 @@
 package com.mohistmc.youer.eventhandler.dispatcher;
 
 import com.google.common.collect.Lists;
-import com.mohistmc.youer.bukkit.block.MohistBlockSnapshot;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -99,7 +98,7 @@ public class BlockEventDispatcher {
             Direction direction = event.getPlaceEventDirection();
             if (direction != null) {
                 InteractionHand hand = event.getPlaceEventHand();
-                CraftBlock placedBlock = MohistBlockSnapshot.fromBlockSnapshot(event.getBlockSnapshot(), true);
+                CraftBlock placedBlock = CraftBlock.at(event.getLevel(), event.getPos());
                 CraftBlock againstBlock = CraftBlock.at(event.getLevel(), event.getPos().relative(direction.getOpposite()));
                 org.bukkit.inventory.ItemStack bukkitStack;
                 org.bukkit.inventory.EquipmentSlot bukkitHand;
@@ -135,8 +134,13 @@ public class BlockEventDispatcher {
             if (direction != null) {
                 InteractionHand hand = event.getPlaceEventHand();
                 List<org.bukkit.block.BlockState> placedBlocks = new ArrayList<>(event.getReplacedBlockSnapshots().size());
+                List<org.bukkit.block.BlockState> replacedStates = new ArrayList<>(event.getReplacedBlockSnapshots().size());
                 for (BlockSnapshot snapshot : event.getReplacedBlockSnapshots()) {
-                    placedBlocks.add(MohistBlockSnapshot.fromBlockSnapshot(snapshot, true).getState());
+                    // replaced state must stay placed so plugins can call getBlock(); the recorded snapshot state is applied on top
+                    placedBlocks.add(CraftBlock.at(serverLevel, snapshot.getPos()).getState());
+                    CraftBlockState replaced = CraftBlockStates.getBlockState(serverLevel, snapshot.getPos());
+                    replaced.setData(snapshot.getState());
+                    replacedStates.add(replaced);
                 }
                 CraftBlock againstBlock = CraftBlock.at(event.getLevel(), event.getPos().relative(direction.getOpposite()));
                 org.bukkit.inventory.ItemStack bukkitStack;
@@ -156,7 +160,7 @@ public class BlockEventDispatcher {
                         break;
                     }
                 }
-                BlockPlaceEvent placeEvent = new BlockMultiPlaceEvent(placedBlocks, againstBlock, bukkitStack, player, canBuild, equipmentSlot);
+                BlockPlaceEvent placeEvent = new BlockMultiPlaceEvent(placedBlocks.get(0).getBlock(), replacedStates, againstBlock, bukkitStack, player, canBuild, equipmentSlot);
                 // Paper end
                 Bukkit.getPluginManager().callEvent(placeEvent);
                 if (event.isCanceled()) {

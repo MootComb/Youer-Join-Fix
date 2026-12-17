@@ -103,7 +103,7 @@
      private float eyeHeight;
      public boolean isInPowderSnow;
      public boolean wasInPowderSnow;
-@@ -243,6 +_,167 @@
+@@ -243,6 +_,168 @@
      public boolean hasVisualFire;
      @Nullable
      private BlockState inBlockState = null;
@@ -170,6 +170,7 @@
 +    // Paper end - Share random for entities to make them more random
 +    public CreatureSpawnEvent.SpawnReason spawnReason;  // Paper - Entity#getEntitySpawnReason
 +    public CreatureSpawnEvent.SpawnReason bukkit_spawnReason = CreatureSpawnEvent.SpawnReason.DEFAULT;  // Paper - Entity#getEntitySpawnReason
++    public boolean youerLoadedFromNbt;  // Youer - NBT-restored entities are not natural spawns
 +    public EntityRemoveEvent.Cause removeReason;  // Youer - EntityRemoveEvent
 +    public void spawnReason(CreatureSpawnEvent.SpawnReason spawnReason) {
 +        this.bukkit_spawnReason = spawnReason;
@@ -869,7 +870,7 @@
      protected void markHurt() {
          this.hurtMarked = true;
      }
-@@ -1627,6 +_,13 @@
+@@ -1627,35 +_,73 @@
          return p_19883_ < d0 * d0;
      }
  
@@ -883,7 +884,10 @@
      public boolean saveAsPassenger(CompoundTag p_20087_) {
          if (this.removalReason != null && !this.removalReason.shouldSave()) {
              return false;
-@@ -1636,26 +_,57 @@
+         } else {
+             String s = this.getEncodeId();
+-            if (s == null) {
++            if (!this.persist || s == null) { // CraftBukkit - persist flag
                  return false;
              } else {
                  p_20087_.putString("id", s);
@@ -1041,7 +1045,7 @@
                  if (p_20259_.contains("Tags", 9)) {
                      this.tags.clear();
                      ListTag listtag3 = p_20259_.getList("Tags", 8);
-@@ -1801,6 +_,90 @@
+@@ -1801,6 +_,91 @@
              } else {
                  throw new IllegalStateException("Entity has invalid rotation");
              }
@@ -1099,6 +1103,7 @@
 +
 +            spawnedViaMobSpawner = p_20259_.getBoolean("Paper.FromMobSpawner"); // Restore entity's from mob spawner status
 +            fromNetherPortal = p_20259_.getBoolean("Paper.FromNetherPortal");
++            this.youerLoadedFromNbt = true; // Youer - keep Paper's spawnReason values, but mark the source
 +            if (p_20259_.contains("Paper.SpawnReason")) {
 +                String spawnReasonName = p_20259_.getString("Paper.SpawnReason");
 +                try {
@@ -1187,20 +1192,12 @@
          if (this.isPassenger()) {
              this.getVehicle().positionRider(this);
          }
-@@ -1982,7 +_,7 @@
-     }
- 
-     public boolean startRiding(Entity p_19966_, boolean p_19967_) {
--        if (p_19966_ == this.vehicle) {
-+        if (p_19966_ == this.vehicle || p_19966_.level != this.level) { // Paper - Ensure entity passenger world matches ridden entity (bad plugins)
-             return false;
-         } else if (!p_19966_.couldAcceptPassenger()) {
-             return false;
-@@ -1993,6 +_,7 @@
+@@ -1993,6 +_,8 @@
                  }
              }
  
 +        if (!net.neoforged.neoforge.event.EventHooks.canMountEntity(this, p_19966_, true)) return false;
++        if (p_19966_.level != this.level) return false; // Paper - passenger world must match; after Forge so EntityMountEvent still fires
              if (p_19967_ || this.canRide(p_19966_) && p_19966_.canAddPassenger(this)) {
                  if (this.isPassenger()) {
                      this.stopRiding();

@@ -17,6 +17,7 @@ import com.mohistmc.youer.commands.ShowsCommand;
 import com.mohistmc.youer.commands.YouerCommand;
 import com.mohistmc.youer.feature.YouerPlugin;
 import com.mohistmc.youer.feature.ban.BansCommand;
+import com.mohistmc.youer.feature.blockentitylimits.BlockEntityLimitsConfig;
 import com.mohistmc.youer.feature.create.CreateItemDrainCommand;
 import com.mohistmc.youer.feature.create.PotionBanConfig;
 import com.mohistmc.youer.feature.enchantlimit.EnchantLimitConfig;
@@ -145,6 +146,10 @@ public class YouerConfig {
     public static boolean custom_entity_tp_end;
     public static boolean custom_entity_tp_nether;
     public static boolean custom_raid_no_emerald;
+    /** Feed entity type ids packetevents cannot resolve out of its vanilla table, so modded spawns stop dropping connections. */
+    public static boolean compat_packetevents_entity_types;
+    /** Log one line per entity type seen in a spawn packet, with the registry id third-party packet libraries read. */
+    public static boolean compat_log_entity_type_ids;
     public static int custom_lava_speed_normal;
     public static int custom_lava_speed_nether;
     public static boolean custom_fix_flat;
@@ -153,6 +158,7 @@ public class YouerConfig {
     public static boolean custom_disabled_sign_commands;
     public static boolean custom_disable_drop_equipment_persistence;
     public static boolean custom_disable_portal_collision_check;
+    public static boolean custom_boss_sound_global;
     public static boolean player_modlist_blacklist_enable;
     public static boolean player_modlist_blacklist_use_real_feedback;
     public static String player_modlist_blacklist_failurereasons;
@@ -225,6 +231,7 @@ public class YouerConfig {
         EnchantLimitConfig.init();
         EntityDamageConfig.init();
         EntityLimitsConfig.init();
+        BlockEntityLimitsConfig.init();
         I18nOverrides.init();
         YouerPlugin.registerCommands(commands);
 
@@ -387,6 +394,8 @@ public class YouerConfig {
         custom_entity_tp_end = getBoolean("custom.entity_tp_end", true);
         custom_entity_tp_nether = getBoolean("custom.entity_tp_nether", true);
         custom_raid_no_emerald = getBoolean("custom.raid_no_emerald", false);
+        compat_packetevents_entity_types = getBoolean("compat.packetevents_entity_types", true);
+        compat_log_entity_type_ids = getBoolean("compat.log_entity_type_ids", false);
         custom_lava_speed_normal = getInt("custom.lava_speed.normal", 30);
         custom_lava_speed_nether = getInt("custom.lava_speed.nether", 10);
         custom_fix_flat = getBoolean("custom.fix_flat", false);
@@ -395,6 +404,7 @@ public class YouerConfig {
         custom_disabled_sign_commands = getBoolean("custom.disabled_signblock_commands", true);
         custom_disable_drop_equipment_persistence = getBoolean("custom.disable_drop_equipment_persistence", false);
         custom_disable_portal_collision_check = getBoolean("custom.disable_portal_collision_check", false);
+        custom_boss_sound_global = getBoolean("custom.boss_sound_global", true);
         no_damage_particle = getBoolean("custom.no_damage_particle", false);
         keepSpawnLoaded = getBoolean("custom.keepSpawnLoaded", true);
         no_recipeBook = getBoolean("custom.no_recipeBook", false);

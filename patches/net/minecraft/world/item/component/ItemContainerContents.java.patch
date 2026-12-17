@@ -1,6 +1,6 @@
 --- a/net/minecraft/world/item/component/ItemContainerContents.java
 +++ b/net/minecraft/world/item/component/ItemContainerContents.java
-@@ -146,6 +_,35 @@
+@@ -146,13 +_,42 @@
          return this.hashCode;
      }
  
@@ -36,3 +36,14 @@
      static record Slot(int index, ItemStack item) {
          public static final Codec<ItemContainerContents.Slot> CODEC = RecordCodecBuilder.create(
              p_331695_ -> p_331695_.group(
+-                        Codec.intRange(0, 255).fieldOf("slot").forGetter(ItemContainerContents.Slot::index),
+-                        ItemStack.CODEC.fieldOf("item").forGetter(ItemContainerContents.Slot::item)
+-                    )
+-                    .apply(p_331695_, ItemContainerContents.Slot::new)
++                    Codec.intRange(0, 255).fieldOf("slot").forGetter(ItemContainerContents.Slot::index),
++                    ItemStack.CODEC.fieldOf("item").forGetter(ItemContainerContents.Slot::item)
++                )
++                .apply(p_331695_, ItemContainerContents.Slot::new)
+         );
+     }
+ }

@@ -25,6 +25,7 @@ public class AutoDeleteMods {
      */
     private static final Map<String, DeletionReason> MOD_BLACKLIST = new HashMap<>() {{
         put("org.spongepowered.common.applaunch.AppLaunch", DeletionReason.CORE_CONFLICT);
+        put("me.decce.jasione.service.forgelike.TransformationServiceImpl", DeletionReason.CORE_CONFLICT);
         //put("me.wesley1808.servercore.common.ServerCore", DeletionReason.DUPLICATE_FEATURE);
         put("i18nupdatemod.I18nUpdateMod", DeletionReason.CLIENT_ONLY);
         put("dev.tr7zw.skinlayers.SkinLayersMod", DeletionReason.CLIENT_ONLY);
@@ -43,7 +44,7 @@ public class AutoDeleteMods {
         //put("com.bawnorton.neruina.Neruina", DeletionReason.DUPLICATE_FEATURE);
         put("ca.spottedleaf.starlight.common.ScalableLuxEntrypoint", DeletionReason.DUPLICATE_FEATURE);
         //put("me.drex.antixray.neoforge.AntiXrayMod", DeletionReason.DUPLICATE_FEATURE);
-        put("dev.uncandango.alltheleaks.AllTheLeaks", DeletionReason.DUPLICATE_FEATURE);
+        //put("dev.uncandango.alltheleaks.AllTheLeaks", DeletionReason.DUPLICATE_FEATURE);
         put("com.yshs.searchonmcmod.SearchOnMcmod", DeletionReason.CLIENT_ONLY);
         put("eu.midnightdust.cullleaves.neoforge.CullLeavesClientForge", DeletionReason.CLIENT_ONLY);
         put("net.xolt.freecam.forge.FreecamForge", DeletionReason.CLIENT_ONLY);

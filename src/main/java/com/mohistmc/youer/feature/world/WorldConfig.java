@@ -5,6 +5,8 @@ import com.mohistmc.youer.api.WorldAPI;
 import com.mohistmc.youer.util.YamlUtils;
 import java.io.File;
 import java.util.List;
+import java.util.Random;
+import java.util.UUID;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -40,6 +42,15 @@ public class WorldConfig {
      */
     private static final ConcurrentHashMap<String, Boolean> naturalSpawnCache = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, Boolean> chunkSpawnCache = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Boolean> noOreCache = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Boolean> noStructureCache = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Boolean> noBlockTickCache = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Boolean> noEntityTickCache = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Boolean> maintenanceCache = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Boolean> noSaveCache = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Boolean> randomUUIDCache = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, Boolean> keepSpawnCache = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, List<String>> whitelistCache = new ConcurrentHashMap<>();
 
     /**
      * Writes are coalesced: every mutation just marks the file dirty and a single flush is scheduled
@@ -62,6 +73,29 @@ public class WorldConfig {
         config = YamlConfiguration.loadConfiguration(f);
         naturalSpawnCache.clear();
         chunkSpawnCache.clear();
+        noOreCache.clear();
+        noStructureCache.clear();
+        noBlockTickCache.clear();
+        noEntityTickCache.clear();
+        maintenanceCache.clear();
+        noSaveCache.clear();
+        randomUUIDCache.clear();
+        keepSpawnCache.clear();
+        whitelistCache.clear();
+    }
+
+    private static void clearWorldCache(String w) {
+        naturalSpawnCache.remove(w);
+        chunkSpawnCache.remove(w);
+        noOreCache.remove(w);
+        noStructureCache.remove(w);
+        noBlockTickCache.remove(w);
+        noEntityTickCache.remove(w);
+        maintenanceCache.remove(w);
+        noSaveCache.remove(w);
+        randomUUIDCache.remove(w);
+        keepSpawnCache.remove(w);
+        whitelistCache.remove(w);
     }
 
     /**
@@ -109,7 +143,7 @@ public class WorldConfig {
 
     public static void addInfo(String w, String info) {
         World world = Bukkit.getWorld(w);
-        if (f.exists() && world != null) {
+        if (world != null) {
             config.set("worlds." + world.getName() + ".info", info);
             init();
         }
@@ -117,7 +151,7 @@ public class WorldConfig {
 
     public static void addname(String w, String info) {
         World world = Bukkit.getWorld(w);
-        if (f.exists() && world != null) {
+        if (world != null) {
             config.set("worlds." + world.getName() + ".name", info);
             init();
         }
@@ -125,32 +159,28 @@ public class WorldConfig {
 
     public static void setnandu(Player player, String nandu) {
         World world = player.getWorld();
-        if (f.exists() && world != null) {
+        if (world != null) {
             config.set("worlds." + world.getName() + ".difficulty", nandu);
             init();
         }
     }
 
     public static void setGameMode(World world, String nandu) {
-        if (f.exists()) {
-            config.set("worlds." + world.getName() + ".gamemode", nandu);
-            init();
-        }
+        config.set("worlds." + world.getName() + ".gamemode", nandu);
+        init();
     }
 
     public static GameMode getGameMode(World world) {
-        if (f.exists()) {
-            if (config.getString("worlds." + world.getName()) != null) {
-                if (config.get("worlds." + world.getName() + ".gamemode") != null) {
-                    return GameMode.valueOf(config.getString("worlds." + world.getName() + ".gamemode"));
-                }
+        if (config.getString("worlds." + world.getName()) != null) {
+            if (config.get("worlds." + world.getName() + ".gamemode") != null) {
+                return GameMode.valueOf(config.getString("worlds." + world.getName() + ".gamemode"));
             }
         }
         return null;
     }
 
     public static void saveWorldBorder(World world) {
-        if (f.exists() && world != null) {
+        if (world != null) {
             if (config.getString("worlds." + world.getName()) != null) {
                 config.set("worlds." + world.getName() + ".worldborder", world.getWorldBorder().getSize());
                 config.set("worlds." + world.getName() + ".worldborder_center_x", world.getWorldBorder().getCenter().getX());
@@ -161,7 +191,7 @@ public class WorldConfig {
     }
 
     public static void saveWorldBorder(World world, double newSize) {
-        if (f.exists() && world != null) {
+        if (world != null) {
             if (config.getString("worlds." + world.getName()) != null) {
                 config.set("worlds." + world.getName() + ".worldborder", newSize);
                 config.set("worlds." + world.getName() + ".worldborder_center_x", world.getWorldBorder().getCenter().getX());
@@ -172,7 +202,7 @@ public class WorldConfig {
     }
 
     public static void saveWorldBorderCenter(World world, double newCenterX, double newCenterZ) {
-        if (f.exists() && world != null) {
+        if (world != null) {
             if (config.getString("worlds." + world.getName()) != null) {
                 config.set("worlds." + world.getName() + ".worldborder", world.getWorldBorder().getSize());
                 config.set("worlds." + world.getName() + ".worldborder_center_x", newCenterX);
@@ -183,7 +213,7 @@ public class WorldConfig {
     }
 
     public static void saveGameRule(World world, String ruleName, String value) {
-        if (f.exists() && world != null) {
+        if (world != null) {
             if (config.getString("worlds." + world.getName()) != null) {
                 config.set("worlds." + world.getName() + ".gamerules." + ruleName, value);
             }
@@ -192,7 +222,7 @@ public class WorldConfig {
     }
 
     public static void loadGameRules(World world) {
-        if (f.exists() && world != null) {
+        if (world != null) {
             ConfigurationSection gamerules = config.getConfigurationSection("worlds." + world.getName() + ".gamerules");
             if (gamerules != null) {
                 for (String key : gamerules.getKeys(false)) {
@@ -226,7 +256,7 @@ public class WorldConfig {
         if (Bukkit.getWorld(w) != null) {
             World world = Bukkit.getWorld(w);
             String world_name = world.getName();
-            if (f.exists() && isYouer) {
+            if (isYouer) {
                 config.set("worlds." + world_name + ".youer", isYouer);
                 if (config.getString("worlds." + world_name + ".info") == null) {
                     config.set("worlds." + world_name + ".seed", world.getSeed());
@@ -236,6 +266,7 @@ public class WorldConfig {
                     config.set("worlds." + world_name + ".difficulty", world.getDifficulty().name());
                     config.set("worlds." + world_name + ".youer", isYouer);
                     config.set("worlds." + world_name + ".keepspawninmemory", true);
+                    keepSpawnCache.put(world_name, true);
                 }
                 init();
             }
@@ -249,6 +280,7 @@ public class WorldConfig {
             config.set("worlds." + world.getName() + ".ismods", world.isMods());
             config.set("worlds." + world.getName() + ".modName", world.getModid());
             config.set("worlds." + world.getName() + ".keepspawninmemory", false);
+            keepSpawnCache.put(world.getName(), false);
         }
         init();
 
@@ -262,12 +294,14 @@ public class WorldConfig {
                 if (Objects.equals(w, "DIM1")) {
                     if (!Bukkit.getAllowNether()) {
                         config.set("worlds." + w, null);
+                        clearWorldCache(w);
                         init();
                         canload = false;
                     }
                 } else if (Objects.equals(w, "DIM-1")) {
                     if (!Bukkit.getAllowEnd()) {
                         config.set("worlds." + w, null);
+                        clearWorldCache(w);
                         init();
                         canload = false;
                     }
@@ -308,6 +342,7 @@ public class WorldConfig {
                     // Worlds created by mods are no longer loaded when the mod is unloaded
                     if (isMods && !ServerAPI.hasMod(modName)) {
                         config.set("worlds." + w, null);
+                        clearWorldCache(w);
                         init();
                         canload = false;
                     }
@@ -331,6 +366,12 @@ public class WorldConfig {
                 if (world != null) {
                     world.setVoid(isVoid);
                     world.setFlat(isFlat);
+                    if (WorldConfig.isNoSave(w)) {
+                        WorldConfig.applyNoSave(world);
+                    }
+                    if (WorldConfig.isRandomUUID(w)) {
+                        WorldConfig.applyRandomUUID(world);
+                    }
                     if (config.get("worlds." + w + ".worldborder") != null) {
                         world.getWorldBorder().setSize(config.getDouble("worlds." + w + ".worldborder"));
                     }
@@ -344,6 +385,7 @@ public class WorldConfig {
                 } else {
                     if (!isYouer && !isMods) {
                         config.set("worlds." + w, null);
+                        clearWorldCache(w);
                         init();
                     }
 
@@ -355,9 +397,10 @@ public class WorldConfig {
     public static void removeWorld(String w) {
         if (Bukkit.getWorld(w) != null) {
             World world = Bukkit.getWorld(w);
-            if (f.exists() && world != null) {
+            if (world != null) {
                 if (config.getString("worlds." + world.getName()) != null) {
                     config.set("worlds." + world.getName(), null);
+                    clearWorldCache(world.getName());
                     init();
                 }
             }
@@ -366,7 +409,7 @@ public class WorldConfig {
 
     public static void addSpawn(Location location) {
         World world = location.getWorld();
-        if (f.exists() && world != null) {
+        if (world != null) {
             config.set("worlds." + world.getName() + ".spawn.x", location.getX());
             config.set("worlds." + world.getName() + ".spawn.y", location.getY());
             config.set("worlds." + world.getName() + ".spawn.z", location.getZ());
@@ -378,7 +421,7 @@ public class WorldConfig {
 
     public static void getSpawn(String w, Player player) {
         World world = Bukkit.getWorld(w);
-        if (f.exists() && world != null) {
+        if (world != null) {
             if (config.getString("worlds." + world.getName() + ".spawn") != null) {
                 double x = config.getDouble("worlds." + world.getName() + ".spawn.x");
                 double y = config.getDouble("worlds." + world.getName() + ".spawn.y");
@@ -408,6 +451,7 @@ public class WorldConfig {
     public static void youer(String w, boolean isYouer) {
         config.set("worlds." + w + ".youer", isYouer);
         config.set("worlds." + w + ".keepspawninmemory", false);
+        keepSpawnCache.put(w, false);
         init();
     }
 
@@ -422,11 +466,12 @@ public class WorldConfig {
     }
 
     public static boolean keepspawninmemory(String w){
-        return config.getBoolean("worlds." + w + ".keepspawninmemory", true);
+        return keepSpawnCache.computeIfAbsent(w, k -> config.getBoolean("worlds." + k + ".keepspawninmemory", true));
     }
 
     public static void setKeepSpawnInMemory(String w, boolean keep) {
         config.set("worlds." + w + ".keepspawninmemory", keep);
+        keepSpawnCache.put(w, keep);
         init();
     }
 
@@ -441,12 +486,15 @@ public class WorldConfig {
     }
 
     public static List<String> naturalSpawnWhitelist(String w) {
-        List<String> list = config.getStringList("worlds." + w + ".naturalspawn-whitelist");
-        return list.isEmpty() ? SPAWN_FOR_NATURAL_DEFAULT_WHITELIST : list;
+        return whitelistCache.computeIfAbsent(w, k -> {
+            List<String> list = config.getStringList("worlds." + k + ".naturalspawn-whitelist");
+            return list.isEmpty() ? SPAWN_FOR_NATURAL_DEFAULT_WHITELIST : list;
+        });
     }
 
     public static void setNaturalSpawnWhitelist(String w, List<String> list) {
         config.set("worlds." + w + ".naturalspawn-whitelist", list);
+        whitelistCache.put(w, list.isEmpty() ? SPAWN_FOR_NATURAL_DEFAULT_WHITELIST : list);
         init();
     }
 
@@ -461,11 +509,96 @@ public class WorldConfig {
     }
 
     public static boolean isMaintenance(String w) {
-        return f.exists() && config.getBoolean("worlds." + w + ".maintenance", false);
+        return maintenanceCache.computeIfAbsent(w, k -> config.getBoolean("worlds." + k + ".maintenance", false));
     }
 
     public static void setMaintenance(String w, boolean maintenance) {
         config.set("worlds." + w + ".maintenance", maintenance);
+        maintenanceCache.put(w, maintenance);
         init();
     }
+
+    public static boolean isNoSave(String w) {
+        return noSaveCache.computeIfAbsent(w, k -> config.getBoolean("worlds." + k + ".nosave", false));
+    }
+
+    public static void setNoSave(String w, boolean nosave) {
+        config.set("worlds." + w + ".nosave", nosave);
+        noSaveCache.put(w, nosave);
+        init();
+    }
+
+    public static boolean noOre(String w) {
+        return noOreCache.computeIfAbsent(w, k -> config.getBoolean("worlds." + k + ".noore", false));
+    }
+
+    public static void setNoOre(String w, boolean enabled) {
+        config.set("worlds." + w + ".noore", enabled);
+        noOreCache.put(w, enabled);
+        init();
+    }
+
+    public static boolean noStructure(String w) {
+        return noStructureCache.computeIfAbsent(w, k -> config.getBoolean("worlds." + k + ".nostructure", false));
+    }
+
+    public static void setNoStructure(String w, boolean enabled) {
+        config.set("worlds." + w + ".nostructure", enabled);
+        noStructureCache.put(w, enabled);
+        init();
+    }
+
+    public static boolean noBlockTick(String w) {
+        return noBlockTickCache.computeIfAbsent(w, k -> config.getBoolean("worlds." + k + ".noblocktick",
+                config.getBoolean("worlds." + k + ".notick", false)));
+    }
+
+    public static void setNoBlockTick(String w, boolean enabled) {
+        config.set("worlds." + w + ".noblocktick", enabled);
+        noBlockTickCache.put(w, enabled);
+        init();
+    }
+
+    public static boolean noEntityTick(String w) {
+        return noEntityTickCache.computeIfAbsent(w, k -> config.getBoolean("worlds." + k + ".noentitytick",
+                config.getBoolean("worlds." + k + ".notick", false)));
+    }
+
+    public static void setNoEntityTick(String w, boolean enabled) {
+        config.set("worlds." + w + ".noentitytick", enabled);
+        noEntityTickCache.put(w, enabled);
+        init();
+    }
+
+    /** Whether the world should be assigned a fresh random level UUID on every load. */
+    public static boolean isRandomUUID(String w) {
+        return randomUUIDCache.computeIfAbsent(w, k -> config.getBoolean("worlds." + k + ".randomuuid", false));
+    }
+
+    public static void setRandomUUID(String w, boolean randomuuid) {
+        config.set("worlds." + w + ".randomuuid", randomuuid);
+        randomUUIDCache.put(w, randomuuid);
+        init();
+    }
+
+    /**
+     * Disables all disk saving (chunks, level data, data storage) for an already-loaded world.
+     * Intended to be called whenever the world is loaded. UUID randomization is handled separately.
+     */
+    public static void applyNoSave(World world) {
+        applyNoSaveState(world, true);
+    }
+
+    public static void applyNoSaveState(World world, boolean enable) {
+        if (world == null) return;
+        world.setAutoSave(!enable);
+        ((CraftWorld) world).getHandle().youerNoSave = enable;
+    }
+
+    /** Assigns a fresh random level UUID so the world gets a new identity on the next load. */
+    public static void applyRandomUUID(World world) {
+        if (world == null) return;
+        ((CraftWorld) world).getHandle().setWorldUUID(UUID.randomUUID());
+    }
+
 }

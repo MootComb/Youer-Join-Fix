@@ -26,15 +26,19 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Enumeration;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -71,14 +75,23 @@ import java.util.zip.ZipInputStream;
 public final class ModuleConflictResolver {
 
     private static final String JARJAR_PREFIX = "META-INF/jarjar/";
+    private static final String JARJAR_METADATA = JARJAR_PREFIX + "metadata.json";
+    private static final Pattern JARJAR_PATH = Pattern.compile("\"path\"\\s*:\\s*\"([^\"]+)\"");
+    private static final Pattern JARJAR_GROUP = Pattern.compile("\"group\"\\s*:\\s*\"([^\"]*)\"");
+    private static final Map<String, Set<String>> BUNDLED_PACKAGES = new LinkedHashMap<>();
     private static final String LEGACY_CLASS_PATH = "legacyClassPath";
     private static final int MAX_NESTED_DEPTH = 5;
     private static final long MAX_NESTED_BYTES = 64L * 1024 * 1024;
+    private static final Set<String> MOD_LAYER_DROPS = new LinkedHashSet<>();
+    private static final Map<String, Set<String>> EXPORT_DROPS = new LinkedHashMap<>();
 
     private ModuleConflictResolver() {
     }
 
     public static void resolve(List<String> args, List<String> legacyClassPath) {
+        MOD_LAYER_DROPS.clear();
+        EXPORT_DROPS.clear();
+        BUNDLED_PACKAGES.clear();
         List<JarModule> boot = legacyModules(legacyClassPath);
         List<JarModule> game = gameModules(modFiles(args));
         if (boot.isEmpty() || game.isEmpty()) {
@@ -90,35 +103,53 @@ public final class ModuleConflictResolver {
         Layer gameLayer = new Layer(game, List.of(pluginLayer, bootLayer));
 
         Set<JarModule> legacy = new LinkedHashSet<>(boot);
-        Set<JarModule> conflicting = new LinkedHashSet<>();
+        Map<JarModule, Set<JarModule>> duplicates = new LinkedHashMap<>();
+        Map<String, Integer> inbound = inboundCounts(bootLayer, pluginLayer, gameLayer);
         for (JarModule reader : game) {
-            collect(reader, gameLayer, legacy, conflicting);
+            collect(reader, gameLayer, legacy, duplicates);
         }
         for (JarModule reader : pluginLayer.modules()) {
-            collect(reader, pluginLayer, legacy, conflicting);
+            collect(reader, pluginLayer, legacy, duplicates);
         }
-        if (conflicting.isEmpty()) {
+        hideBundledExports();
+        detectExportConflicts(pluginLayer, gameLayer, legacy, inbound);
+        if (duplicates.isEmpty() && EXPORT_DROPS.isEmpty() && MOD_LAYER_DROPS.isEmpty()) {
             return;
         }
+        ModuleLayerFilter.install(legacyClassPath);
 
+        Set<JarModule> modDuplicates = new LinkedHashSet<>();
+        for (Set<JarModule> copies : duplicates.values()) {
+            modDuplicates.addAll(copies);
+        }
         Set<Path> dropped = new LinkedHashSet<>();
-        for (JarModule module : conflicting) {
-            if (isRequired(module, bootLayer, pluginLayer, gameLayer)) {
-                // the module stays, taking it out would leave the module that requires
-                // it without it and the resolver of the JDK would fail as well
+        for (Map.Entry<JarModule, Set<JarModule>> entry : duplicates.entrySet()) {
+            JarModule module = entry.getKey();
+            Set<JarModule> copies = entry.getValue();
+            boolean nestedOnly = copies.stream().allMatch(copy -> copy.source().getParent() == null);
+            if (neededByBootLayer(module, bootLayer, duplicates.keySet(), modDuplicates)
+                || (nestedOnly && isNeededBySurvivor(module, duplicates.keySet(), modDuplicates, bootLayer, pluginLayer, gameLayer))) {
+                for (JarModule copy : copies) {
+                    MOD_LAYER_DROPS.add(copy.name());
+                }
                 if (Main.DEBUG) {
                     System.out.println("[ModuleConflict] module '" + module.name() + "' of " + module.source()
-                        + " collides with a module of the mod layer and is required by another module,"
-                        + " it stays a module of the bootstrap layer");
+                        + " stays in the bootstrap layer, the bundled copy is kept off the mod layer");
                 }
                 continue;
             }
             dropped.add(module.source());
             JarLoader.loadJar(module.source());
         }
-        if (dropped.isEmpty()) {
-            return;
+        System.setProperty("youer.modLayerDrops", String.join(",", MOD_LAYER_DROPS));
+        StringBuilder encoded = new StringBuilder();
+        for (Map.Entry<String, Set<String>> entry : EXPORT_DROPS.entrySet()) {
+            if (encoded.length() > 0) {
+                encoded.append(';');
+            }
+            encoded.append(entry.getKey()).append('=').append(String.join("|", entry.getValue()));
         }
+        System.setProperty("youer.modLayerExportDrops", encoded.toString());
         List<String> fileNames = removeFromLegacyClassPath(legacyClassPath, dropped);
         if (Main.DEBUG) {
             for (String fileName : fileNames) {
@@ -153,20 +184,37 @@ public final class ModuleConflictResolver {
     }
 
     /**
-     * Tells whether a module still has to read the given module, the resolver of the
-     * JDK then fails with {@code Module x not found, required by y} when it is gone.
+     * An explicit require from the boot layer cannot be satisfied by a copy relocated to a child layer.
      */
-    private static boolean isRequired(JarModule module, Layer bootLayer, Layer pluginLayer, Layer gameLayer) {
+    private static boolean neededByBootLayer(JarModule module, Layer bootLayer,
+                                             Set<JarModule> conflictingLegacy, Set<JarModule> modDuplicates) {
+        for (JarModule reader : bootLayer.modules()) {
+            if (reader == module || reader.automatic() || conflictingLegacy.contains(reader) || modDuplicates.contains(reader)) {
+                continue;
+            }
+            if (reader.mandatoryRequires().contains(module.name())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Tells whether a module that survives the fix still needs the legacy copy. A
+     * bootstrap automatic module reads every other bootstrap module, while a mod is
+     * only counted when it names the module in a require clause.
+     */
+    private static boolean isNeededBySurvivor(JarModule module, Set<JarModule> conflictingLegacy,
+                                             Set<JarModule> modDuplicates, Layer bootLayer, Layer pluginLayer, Layer gameLayer) {
         for (Layer layer : List.of(bootLayer, pluginLayer, gameLayer)) {
             for (JarModule reader : layer.modules()) {
-                if (reader == module) {
+                if (reader == module || conflictingLegacy.contains(reader) || modDuplicates.contains(reader)) {
                     continue;
                 }
-                for (String required : reader.mandatoryRequires()) {
-                    Located located = layer.locate(required);
-                    if (located != null && located.module() == module) {
-                        return true;
-                    }
+                Set<JarModule> reads = !reader.automatic() || layer == bootLayer
+                    ? reads(reader, layer) : requiredReads(reader, layer);
+                if (reads.contains(module)) {
+                    return true;
                 }
             }
         }
@@ -177,7 +225,8 @@ public final class ModuleConflictResolver {
      * Walks the modules the reader reads and reports the ones that offer the same
      * module name or the same package twice, exactly like the resolver of the JDK does.
      */
-    private static void collect(JarModule reader, Layer layer, Set<JarModule> legacy, Set<JarModule> conflicting) {
+    private static void collect(JarModule reader, Layer layer, Set<JarModule> legacy,
+                                Map<JarModule, Set<JarModule>> duplicates) {
         Map<String, JarModule> byName = new HashMap<>();
         byName.put(reader.name(), reader);
         Map<String, JarModule> byPackage = new HashMap<>();
@@ -188,12 +237,12 @@ public final class ModuleConflictResolver {
         for (JarModule module : reads(reader, layer)) {
             JarModule sameName = byName.putIfAbsent(module.name(), module);
             if (sameName != null) {
-                mark(sameName, module, legacy, conflicting);
+                mark(sameName, module, legacy, duplicates);
             }
             for (String pkg : module.suppliedTo(reader.name())) {
                 JarModule samePackage = byPackage.putIfAbsent(pkg, module);
                 if (samePackage != null) {
-                    mark(samePackage, module, legacy, conflicting);
+                    mark(samePackage, module, legacy, duplicates);
                 }
             }
         }
@@ -204,6 +253,18 @@ public final class ModuleConflictResolver {
      * module, every module of its own layer and of every layer below it.
      */
     private static Set<JarModule> reads(JarModule reader, Layer layer) {
+        Set<JarModule> reads = requiredReads(reader, layer);
+        if (reader.automatic()) {
+            for (JarModule module : layer.all()) {
+                if (module != reader) {
+                    reads.add(module);
+                }
+            }
+        }
+        return reads;
+    }
+
+    private static Set<JarModule> requiredReads(JarModule reader, Layer layer) {
         Set<JarModule> reads = new LinkedHashSet<>();
         for (String required : reader.requires()) {
             Located located = layer.locate(required);
@@ -221,28 +282,104 @@ public final class ModuleConflictResolver {
                 }
             }
         }
-        if (reader.automatic()) {
-            for (JarModule module : layer.all()) {
-                if (module != reader) {
-                    reads.add(module);
-                }
-            }
-        }
         return reads;
     }
 
     /**
      * Remembers the legacy jar of a conflict, only a conflict between a legacy jar and
-     * a mod can be solved by taking the legacy jar out of the module layer.
+     * a mod can be solved by taking one of the two out of its module layer.
      */
-    private static void mark(JarModule first, JarModule second, Set<JarModule> legacy, Set<JarModule> conflicting) {
-        boolean firstLegacy = legacy.contains(first);
-        boolean secondLegacy = legacy.contains(second);
-        if (firstLegacy && !secondLegacy) {
-            conflicting.add(first);
-        } else if (secondLegacy && !firstLegacy) {
-            conflicting.add(second);
+    private static void detectExportConflicts(Layer pluginLayer, Layer gameLayer, Set<JarModule> legacy,
+                                              Map<String, Integer> inbound) {
+        Map<String, List<JarModule>> byPackage = new LinkedHashMap<>();
+        // nested copies are deduplicated by FML under one module name, hiding a package would hide it from the survivor
+        for (JarModule module : pluginLayer.modules()) {
+            if (!legacy.contains(module) && module.source().getParent() != null) {
+                addOffers(module, byPackage);
+            }
         }
+        for (JarModule module : gameLayer.modules()) {
+            if (!legacy.contains(module) && module.source().getParent() != null) {
+                addOffers(module, byPackage);
+            }
+        }
+        for (Map.Entry<String, List<JarModule>> entry : byPackage.entrySet()) {
+            List<JarModule> modules = entry.getValue();
+            if (modules.size() < 2) {
+                continue;
+            }
+            Set<String> names = new HashSet<>();
+            for (JarModule module : modules) {
+                names.add(module.name());
+            }
+            if (names.size() != modules.size()) {
+                continue;
+            }
+            JarModule keeper = modules.get(0);
+            for (JarModule candidate : modules) {
+                boolean candidateOwns = candidate.packages().contains(entry.getKey());
+                boolean keeperOwns = keeper.packages().contains(entry.getKey());
+                if (candidateOwns != keeperOwns ? candidateOwns
+                    : inbound.getOrDefault(candidate.name(), 0) > inbound.getOrDefault(keeper.name(), 0)) {
+                    keeper = candidate;
+                }
+            }
+            for (JarModule module : modules) {
+                if (module != keeper) {
+                    EXPORT_DROPS.computeIfAbsent(module.name(), key -> new LinkedHashSet<>()).add(entry.getKey());
+                }
+            }
+        }
+    }
+
+    private static void addOffers(JarModule module, Map<String, List<JarModule>> byPackage) {
+        Set<String> supplied = new HashSet<>(module.suppliedTo(null));
+        Set<String> bundled = BUNDLED_PACKAGES.get(module.name());
+        if (bundled != null) {
+            supplied.addAll(bundled);
+        }
+        for (String pkg : supplied) {
+            byPackage.computeIfAbsent(pkg, key -> new ArrayList<>()).add(module);
+        }
+    }
+
+    /**
+     * FML folds a private nested library into the virtual descriptor of its parent mod,
+     * so the library's own module and the parent export the same packages twice. Only
+     * the parent's virtual exports are removed; the module still supplies the classes.
+     */
+    private static void hideBundledExports() {
+        for (Map.Entry<String, Set<String>> entry : BUNDLED_PACKAGES.entrySet()) {
+            EXPORT_DROPS.computeIfAbsent(entry.getKey(), key -> new LinkedHashSet<>()).addAll(entry.getValue());
+        }
+    }
+
+    private static void mark(JarModule first, JarModule second, Set<JarModule> legacy,
+                             Map<JarModule, Set<JarModule>> duplicates) {
+        JarModule legacyModule;
+        JarModule modCopy;
+        if (legacy.contains(first) && !legacy.contains(second)) {
+            legacyModule = first;
+            modCopy = second;
+        } else if (legacy.contains(second) && !legacy.contains(first)) {
+            legacyModule = second;
+            modCopy = first;
+        } else {
+            return;
+        }
+        duplicates.computeIfAbsent(legacyModule, key -> new LinkedHashSet<>()).add(modCopy);
+    }
+
+    private static Map<String, Integer> inboundCounts(Layer bootLayer, Layer pluginLayer, Layer gameLayer) {
+        Map<String, Integer> counts = new HashMap<>();
+        for (Layer layer : List.of(bootLayer, pluginLayer, gameLayer)) {
+            for (JarModule module : layer.modules()) {
+                for (String required : module.mandatoryRequires()) {
+                    counts.merge(required, 1, Integer::sum);
+                }
+            }
+        }
+        return counts;
     }
 
     private static List<JarModule> legacyModules(List<String> legacyClassPath) {
@@ -267,26 +404,37 @@ public final class ModuleConflictResolver {
             if (module != null) {
                 modules.add(module);
             }
-            collectNestedModules(mod, modules);
+            collectNestedModules(mod, module == null ? null : module.name(), modules);
         }
         return modules;
     }
 
-    private static void collectNestedModules(Path mod, List<JarModule> modules) {
+    private static void collectNestedModules(Path mod, String parent, List<JarModule> modules) {
         try (ZipFile zip = new ZipFile(mod.toFile())) {
-            List<ZipEntry> nested = new ArrayList<>();
-            Enumeration<? extends ZipEntry> entries = zip.entries();
-            while (entries.hasMoreElements()) {
-                ZipEntry entry = entries.nextElement();
-                if (isNestedJar(entry.getName())) {
-                    nested.add(entry);
-                }
+            ZipEntry metadata = zip.getEntry(JARJAR_METADATA);
+            if (metadata == null) {
+                return;
             }
-            for (ZipEntry entry : nested) {
-                byte[] bytes = read(zip, entry);
-                if (bytes != null) {
-                    collectNestedModules(bytes, entry.getName(), modules, 1);
+            byte[] bytes = read(zip, metadata);
+            if (bytes == null) {
+                return;
+            }
+            for (Map.Entry<String, Boolean> declared : declaredJars(new String(bytes, StandardCharsets.UTF_8)).entrySet()) {
+                ZipEntry entry = zip.getEntry(declared.getKey());
+                if (entry == null) {
+                    continue;
                 }
+                byte[] jar = read(zip, entry);
+                if (jar == null) {
+                    continue;
+                }
+                if (declared.getValue() && parent != null) {
+                    JarModule bundled = JarModule.ofNested(jar, Path.of(declared.getKey()).getFileName().toString());
+                    if (bundled != null) {
+                        BUNDLED_PACKAGES.computeIfAbsent(parent, key -> new LinkedHashSet<>()).addAll(bundled.packages());
+                    }
+                }
+                collectNestedModules(jar, declared.getKey(), modules, 1);
             }
         } catch (IOException e) {
             // an unreadable mod simply contributes no module
@@ -306,19 +454,54 @@ public final class ModuleConflictResolver {
         if (depth >= MAX_NESTED_DEPTH) {
             return;
         }
+        Set<String> declared = new LinkedHashSet<>();
+        Map<String, byte[]> jars = new HashMap<>();
         try (ZipInputStream nested = new ZipInputStream(new ByteArrayInputStream(jar))) {
             ZipEntry entry;
             while ((entry = nested.getNextEntry()) != null) {
-                if (isNestedJar(entry.getName())) {
+                if (JARJAR_METADATA.equals(entry.getName())) {
                     byte[] bytes = read(nested);
                     if (bytes != null) {
-                        collectNestedModules(bytes, entry.getName(), modules, depth + 1);
+                        declared.addAll(declaredJars(new String(bytes, StandardCharsets.UTF_8)).keySet());
+                    }
+                } else if (isNestedJar(entry.getName())) {
+                    byte[] bytes = read(nested);
+                    if (bytes != null) {
+                        jars.put(entry.getName(), bytes);
                     }
                 }
             }
         } catch (IOException e) {
             // an unreadable nested jar simply contributes no module
         }
+        for (Map.Entry<String, byte[]> entry : jars.entrySet()) {
+            if (declared.contains(entry.getKey())) {
+                collectNestedModules(entry.getValue(), entry.getKey(), modules, depth + 1);
+            }
+        }
+    }
+
+    /**
+     * Returns the declared nested jars and whether each one is a private library FML
+     * merges into its parent module descriptor instead of loading it as its own mod.
+     */
+    private static Map<String, Boolean> declaredJars(String metadata) {
+        Map<String, Boolean> paths = new LinkedHashMap<>();
+        Matcher matcher = JARJAR_PATH.matcher(metadata);
+        while (matcher.find()) {
+            String path = matcher.group(1);
+            if (!path.endsWith(".jar")) {
+                continue;
+            }
+            String before = metadata.substring(Math.max(0, matcher.start() - 512), matcher.start());
+            Matcher group = JARJAR_GROUP.matcher(before);
+            boolean privateLibrary = false;
+            while (group.find()) {
+                privateLibrary = group.group(1).isEmpty();
+            }
+            paths.put(path, privateLibrary);
+        }
+        return paths;
     }
 
     private static boolean isNestedJar(String entryName) {
@@ -374,7 +557,7 @@ public final class ModuleConflictResolver {
             if (module != null) {
                 modules.add(module);
             }
-            collectNestedModules(path, modules);
+            collectNestedModules(path, module == null ? null : module.name(), modules);
         }
         return modules;
     }

@@ -23,11 +23,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.module.InvalidModuleDescriptorException;
 import java.lang.module.ModuleDescriptor;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.jar.Manifest;
@@ -55,6 +57,7 @@ public final class JarModule {
     private static final Pattern LEADING_DOTS = Pattern.compile("^\\.");
     private static final Pattern TRAILING_DOTS = Pattern.compile("\\.$");
     private static final Pattern NUMBERLIKE_PARTS = Pattern.compile("(?<=^|\\.)([0-9]+)");
+    private static final Pattern MOD_ID = Pattern.compile("(?m)^\\s*modId\\s*=\\s*\"([^\"]+)\"");
     private static final Pattern KEYWORD_PARTS = Pattern.compile("(?<=^|\\.)("
         + String.join("|", "abstract", "continue", "for", "new", "switch", "assert", "default", "goto",
         "package", "synchronized", "boolean", "do", "if", "private", "this", "break", "double", "implements",
@@ -66,6 +69,10 @@ public final class JarModule {
 
     private static final String MANIFEST_PATH = "META-INF/MANIFEST.MF";
     private static final String MODULE_INFO_PATH = "module-info.class";
+    private static final String MODS_TOML = "META-INF/neoforge.mods.toml";
+    private static final String MODS_TOML_LEGACY = "META-INF/mods.toml";
+    private static final Pattern JARJAR_PATH = Pattern.compile("\"path\"\\s*:\\s*\"([^\"]+\\.jar)\"");
+    private static final int MOD_ID_DEPTH = 2;
     private static final String VERSIONS_PREFIX = "META-INF/versions/";
     private static final String MODULE_INFO_SUFFIX = "/" + MODULE_INFO_PATH;
 
@@ -102,7 +109,7 @@ public final class JarModule {
             while (entries.hasMoreElements()) {
                 addPackages(packages, entries.nextElement().getName());
             }
-            return build(jar, descriptor, manifest, packages);
+            return build(jar, descriptor, manifest, packages, modId(zip));
         } catch (IOException e) {
             return null;
         }
@@ -141,13 +148,64 @@ public final class JarModule {
                 }
                 nested.closeEntry();
             }
-            return build(Path.of(fileName), descriptor, manifest, packages);
+            return build(Path.of(fileName), descriptor, manifest, packages, null);
         } catch (IOException e) {
             return null;
         }
     }
 
-    private static JarModule build(Path path, byte[] descriptor, Manifest manifest, Set<String> packages) {
+    private static String modId(ZipFile zip) {
+        return modId(zip, 0);
+    }
+
+    private static String modId(ZipFile zip, int depth) {
+        for (String descriptor : List.of(MODS_TOML, MODS_TOML_LEGACY)) {
+            ZipEntry entry = zip.getEntry(descriptor);
+            if (entry == null) {
+                continue;
+            }
+            try (InputStream in = zip.getInputStream(entry)) {
+                Matcher matcher = MOD_ID.matcher(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                if (matcher.find()) {
+                    return matcher.group(1);
+                }
+            } catch (IOException e) {
+                return null;
+            }
+        }
+        if (depth >= MOD_ID_DEPTH) {
+            return null;
+        }
+        ZipEntry metadata = zip.getEntry("META-INF/jarjar/metadata.json");
+        if (metadata == null) {
+            return null;
+        }
+        try (InputStream in = zip.getInputStream(metadata)) {
+            Matcher paths = JARJAR_PATH.matcher(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            while (paths.find()) {
+                ZipEntry nested = zip.getEntry(paths.group(1));
+                if (nested == null) {
+                    continue;
+                }
+                try (ZipInputStream stream = new ZipInputStream(zip.getInputStream(nested))) {
+                    ZipEntry entry;
+                    while ((entry = stream.getNextEntry()) != null) {
+                        if (MODS_TOML.equals(entry.getName()) || MODS_TOML_LEGACY.equals(entry.getName())) {
+                            Matcher matcher = MOD_ID.matcher(new String(stream.readAllBytes(), StandardCharsets.UTF_8));
+                            if (matcher.find()) {
+                                return matcher.group(1);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (IOException e) {
+            return null;
+        }
+        return null;
+    }
+
+    private static JarModule build(Path path, byte[] descriptor, Manifest manifest, Set<String> packages, String modId) {
         if (descriptor != null) {
             try (InputStream in = new ByteArrayInputStream(descriptor)) {
                 ModuleDescriptor module = ModuleDescriptor.read(in);
@@ -172,8 +230,9 @@ public final class JarModule {
             }
         }
         String automatic = manifest == null ? null : manifest.getMainAttributes().getValue("Automatic-Module-Name");
+        String name = automatic != null ? automatic : modId != null ? modId : computeName(path);
         Set<String> requires = Set.of("java.base");
-        return new JarModule(path, automatic != null ? automatic : computeName(path), true, packages, Map.of(), requires, Set.of());
+        return new JarModule(path, name, true, packages, Map.of(), requires, Set.of());
     }
 
     /**
@@ -320,6 +379,7 @@ public final class JarModule {
     /**
      * The packages the module offers to the module named by the reader, an automatic
      * module offers all of its packages while an explicit one only offers its exports.
+     * A null reader matches every export, including qualified ones.
      */
     public Set<String> suppliedTo(String reader) {
         if (automatic) {
@@ -328,7 +388,7 @@ public final class JarModule {
         Set<String> supplied = new LinkedHashSet<>();
         for (Map.Entry<String, Set<String>> export : exports.entrySet()) {
             Set<String> targets = export.getValue();
-            if (targets.isEmpty() || targets.contains(reader)) {
+            if (reader == null || targets.isEmpty() || targets.contains(reader)) {
                 supplied.add(export.getKey());
             }
         }
