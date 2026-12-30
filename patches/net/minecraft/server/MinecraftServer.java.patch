@@ -366,8 +366,8 @@
 +                if (BanWorld.checkBan(resourcekey.location())) continue;
                  ResourceKey<Level> resourcekey1 = ResourceKey.create(Registries.DIMENSION, resourcekey.location());
 -                DerivedLevelData derivedleveldata = new DerivedLevelData(this.worldData, serverleveldata);
-+                // Youer - per-dimension game rules: independent copy, restored from the dimension's own level.dat
-+                DerivedLevelData derivedleveldata = new DerivedLevelData(this.worldData, serverleveldata, com.mohistmc.youer.neoforge.YouerDerivedWorldInfo.loadDimensionGameRules(this, this.storageSource, resourcekey1));
++                // Youer - each derived dimension owns an independent PrimaryLevelData loaded from its own level.dat
++                PrimaryLevelData derivedleveldata = com.mohistmc.youer.neoforge.YouerDerivedWorldInfo.loadDimensionData(this, this.storageSource, resourcekey1);
 +
 +                String name = resourcekey == LevelStem.NETHER ? "DIM1" : "DIM-1";
 +                if (resourcekey == LevelStem.NETHER) {
